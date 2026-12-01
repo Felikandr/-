@@ -121,6 +121,10 @@ tr.sub.last td { border-bottom: 1px solid var(--line); }
 .field.chk span { font-size: 14px; color: var(--fg); }
 .tag.ret { background: var(--warn-bg); color: var(--warn); margin-right: 6px; }
 .tag.add { margin-right: 6px; }
+.hnote { margin-top: 3px; color: var(--muted); font-style: italic; }
+.hact { margin-top: 4px; display: flex; gap: 14px; }
+.hact .link { margin-left: 0; font-size: 12px; }
+.hact .link.dng { color: var(--crit); }
 </style>
 </head>
 <body>
@@ -337,6 +341,21 @@ tr.sub.last td { border-bottom: 1px solid var(--line); }
     });
   }
 
+  /* Правка истории (не меняет остатки на складе — только саму запись) */
+  function sameLog(a, k) { return a.t === k.t && a.item === k.item && a.by === k.by && a.what === k.what; }
+  function logKey(e) { return { t: e.t, item: e.item, by: e.by, what: e.what }; }
+  function deleteLog(k) {
+    commit(function (st) { st.log = st.log.filter(function (x) { return !sameLog(x, k); }); });
+  }
+  function editLog(k, patch) {
+    commit(function (st) {
+      var x = st.log.filter(function (y) { return sameLog(y, k); })[0]; if (!x) return;
+      x.t = patch.t; x.by = patch.by;
+      if (patch.kind) x.kind = patch.kind; else delete x.kind;
+      if (patch.note) x.note = patch.note; else delete x.note;
+    });
+  }
+
   /* 4. Отображение */
   var $ = function (id) { return document.getElementById(id); };
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -469,7 +488,7 @@ tr.sub.last td { border-bottom: 1px solid var(--line); }
     var from = Date.now() - 30 * 24 * 3600 * 1000;
     var list = (state.log || []).filter(function (e) { return e.t >= from; }).sort(function (a, b) { return b.t - a.t; });
     var html = '', day = '';
-    list.forEach(function (e) {
+    list.forEach(function (e, i) {
       var d = new Date(e.t).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' });
       if (d !== day) { day = d; html += '<div class="hday">' + d + '</div>'; }
       var tm = new Date(e.t).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
@@ -478,12 +497,43 @@ tr.sub.last td { border-bottom: 1px solid var(--line); }
         what = e.chg.map(function (x) { return '<span class="chg">' + dot(x.c) + COLORS[x.c] + ' ' + (x.d > 0 ? '+' : '−') + Math.abs(x.d) + (typeof x.n === 'number' ? ' (стало ' + x.n + ')' : '') + '</span>'; }).join('') + (e.oth ? esc(e.oth) : '');
       } else what = esc(e.what);
       var badge = e.kind === 'ret' ? '<span class="tag ret">Возврат</span>' : (e.kind === 'add' ? '<span class="tag add">Добавление</span>' : '');
-      html += '<div class="hrow"><div class="hm">' + (e.model ? esc(e.model) : '<span class="nomodel">модель не указана</span>') + '</div><div class="hw">' + badge + what + '</div><div class="hby">' + tm + ' · ' + esc(e.by || '') + '</div></div>';
+      html += '<div class="hrow"><div class="hm">' + (e.model ? esc(e.model) : '<span class="nomodel">модель не указана</span>') + '</div><div class="hw">' + badge + what + (e.note ? '<div class="hnote">' + esc(e.note) + '</div>' : '') + '</div><div class="hby">' + tm + ' · ' + esc(e.by || '') + '</div><div class="hact"><button class="link" type="button" data-h="edit" data-i="' + i + '">Изменить</button><button class="link dng" type="button" data-h="del" data-i="' + i + '">Удалить</button></div></div>';
     });
     var ov = $('overlay');
     ov.innerHTML = '<div class="modal hist" role="dialog" aria-modal="true"><h2>История за последний месяц</h2>' + (html || '<div class="hempty">За последний месяц изменений нет.</div>') + '<div class="row"><button class="btn" type="button" id="hc">Закрыть</button></div></div>';
     ov.hidden = false;
     $('hc').onclick = closeModal;
+    ov.querySelector('.hist').onclick = function (ev) {
+      var b = ev.target.closest('button[data-h]'); if (!b) return;
+      var e = list[parseInt(b.getAttribute('data-i'), 10)]; if (!e) return;
+      if (needName()) return;
+      if (b.getAttribute('data-h') === 'edit') { openLogEditModal(e); return; }
+      if (b.getAttribute('data-armed')) { deleteLog(logKey(e)); openHistoryModal(); return; }
+      b.setAttribute('data-armed', '1'); b.textContent = 'Точно удалить?';
+    };
+  }
+  function localInput(t) { var d = new Date(t - new Date(t).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); }
+  function openLogEditModal(e) {
+    var key = logKey(e);
+    var body = '<div class="form">' +
+      '<div class="field full"><span>' + esc(e.model || 'модель не указана') + ' — ' + esc(e.what || '') + '</span></div>' +
+      '<label class="field full"><span>Тип записи</span><select name="kind">' +
+        '<option value=""' + (!e.kind ? ' selected' : '') + '>Без метки</option>' +
+        '<option value="add"' + (e.kind === 'add' ? ' selected' : '') + '>Добавление</option>' +
+        '<option value="ret"' + (e.kind === 'ret' ? ' selected' : '') + '>Возврат</option></select></label>' +
+      fld('Дата и время', 'when', localInput(e.t), 'type="datetime-local"', true) +
+      fld('Кто сделал', 'by', e.by || '', 'maxlength="30"', true) +
+      fld('Заметка (необязательно)', 'note', e.note || '', 'maxlength="200" placeholder="Например: вернули из бухгалтерии"', true) +
+      '</div><div class="meta" style="margin-top:12px">Остатки на складе при этом не меняются — правится только запись в истории.</div>';
+    var f = openModal('Изменить запись истории', body, 'Сохранить', function (v) {
+      var t = new Date(v.when).getTime(), by = v.by.trim();
+      if (!(t > 0)) return 'Укажите дату и время.';
+      if (!by) return 'Укажите, кто сделал.';
+      editLog(key, { t: t, by: by, kind: v.kind, note: v.note.trim() });
+      setTimeout(openHistoryModal, 0);
+      return null;
+    });
+    f.querySelector('#mc').onclick = openHistoryModal;
   }
   function openPlusModal(it, c) {
     var ov = $('overlay'), mdl = (it.parts[c].model || it.parts.k.model || '');
