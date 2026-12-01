@@ -116,6 +116,11 @@ tr.sub.last td { border-bottom: 1px solid var(--line); }
 .hempty { color: var(--muted); padding: 12px 0; }
 .sync { color: var(--muted); font-size: 12px; margin-left: 10px; }
 .sync.bad { color: var(--crit); font-weight: 600; }
+.field.chk { flex-direction: row; align-items: center; gap: 10px; cursor: pointer; }
+.field.chk input { width: 18px; height: 18px; flex: none; padding: 0; }
+.field.chk span { font-size: 14px; color: var(--fg); }
+.tag.ret { background: var(--warn-bg); color: var(--warn); margin-right: 6px; }
+.tag.add { margin-right: 6px; }
 </style>
 </head>
 <body>
@@ -280,10 +285,11 @@ tr.sub.last td { border-bottom: 1px solid var(--line); }
   function byName() { return operator() || 'Не указан'; }
   function find(st, id) { return st.items.filter(function (x) { return x.id === id; })[0]; }
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
-  function log(st, it, by, at, what, chg, oth) {
+  function log(st, it, by, at, what, chg, oth, kind) {
     var e = { t: at, by: by, item: it.id, model: it.parts.k.model, type: it.type, what: what };
     if (chg && chg.length) e.chg = chg;
     if (oth) e.oth = oth;
+    if (kind) e.kind = kind; // 'ret' — возврат, 'add' — обычное добавление
     st.log.unshift(e);
     if (st.log.length > 3000) st.log.length = 3000;
   }
@@ -292,7 +298,7 @@ tr.sub.last td { border-bottom: 1px solid var(--line); }
     var by = byName(), at = Date.now();
     commit(function (st) {
       var it = { id: st.nextId++, brand: v.brand, type: v.type, bin: v.bin, printers: v.printers || '', parts: clone(v.parts), by: by, at: at };
-      st.items.push(it); log(st, it, by, at, 'Добавлен');
+      st.items.push(it); log(st, it, by, at, 'Добавлен', null, null, v.ret ? 'ret' : 'add');
     });
   }
   function updateItem(id, v) {
@@ -309,15 +315,17 @@ tr.sub.last td { border-bottom: 1px solid var(--line); }
       });
       if (it.bin !== v.bin) { var bt = 'отсек ' + it.bin + ' → ' + v.bin; ch.push(bt); oth.push(bt); }
       it.brand = v.brand; it.type = v.type; it.bin = v.bin; it.printers = v.printers || ''; it.parts = clone(v.parts);
-      it.by = by; it.at = at; it.chg = chg; log(st, it, by, at, ch.join(', ') || 'Карточка изменена', chg, oth.join(', '));
+      it.by = by; it.at = at; it.chg = chg;
+      var grew = chg.some(function (x) { return x.d > 0; });
+      log(st, it, by, at, ch.join(', ') || 'Карточка изменена', chg, oth.join(', '), grew ? (v.ret ? 'ret' : 'add') : null);
     });
   }
-  function changeQty(id, color, delta) {
+  function changeQty(id, color, delta, ret) {
     var by = byName(), at = Date.now();
     commit(function (st) {
       var it = find(st, id); if (!it || !it.parts[color]) return;
       var p = it.parts[color], n = p.qty + delta; if (n < 0) return;
-      log(st, it, by, at, COLORS[color].toLowerCase() + ' ' + p.qty + ' → ' + n, [{ c: color, d: delta, n: n }]);
+      log(st, it, by, at, COLORS[color].toLowerCase() + ' ' + p.qty + ' → ' + n, [{ c: color, d: delta, n: n }], '', delta > 0 ? (ret ? 'ret' : 'add') : null);
       p.qty = n; it.by = by; it.at = at; it.chg = [{ c: color, d: delta }];
     });
   }
@@ -404,7 +412,7 @@ tr.sub.last td { border-bottom: 1px solid var(--line); }
     $('mc').onclick = closeModal;
     f.onsubmit = function (e) {
       e.preventDefault();
-      var v = {}; Array.prototype.forEach.call(f.elements, function (el) { if (el.name) v[el.name] = el.value; });
+      var v = {}; Array.prototype.forEach.call(f.elements, function (el) { if (el.name) v[el.name] = el.type === 'checkbox' ? el.checked : el.value; });
       var msg = onSubmit(v);
       if (msg) { $('me').textContent = msg; $('me').hidden = false; } else closeModal();
     };
@@ -432,6 +440,7 @@ tr.sub.last td { border-bottom: 1px solid var(--line); }
       fld('Бренд', 'brand', it ? it.brand : '', 'maxlength="30"') +
       fld('Отсек', 'bin', it ? it.bin : '', 'maxlength="12" placeholder="Например A-1"', true) +
       fld('Принтеры (дополнительно)', 'printers', it ? it.printers || '' : '', 'maxlength="200" placeholder="Основные подбираются сами по модели; здесь — свои, через запятую"', true) +
+      '<label class="field full chk"><input type="checkbox" name="ret"><span>Это возврат (необязательно)</span></label>' +
       '</div><div class="parts' + (type === 'bw' ? ' bw' : '') + '"><div class="phead"><span>Цвет</span><span>Модель</span><span>Вид</span><span>Шт.</span></div>' + rows + '</div>';
 
     var f = openModal(it ? 'Изменить картридж' : 'Новый картридж', body, it ? 'Сохранить' : 'Добавить', function (v) {
@@ -445,7 +454,7 @@ tr.sub.last td { border-bottom: 1px solid var(--line); }
       });
       if (err) return err;
       if (!operator()) return 'Сначала укажите своё имя (ссылка «сменить» вверху страницы).';
-      var data = { brand: v.brand.trim(), type: v.type, bin: bin, printers: (v.printers || '').trim(), parts: parts };
+      var data = { brand: v.brand.trim(), type: v.type, bin: bin, printers: (v.printers || '').trim(), parts: parts, ret: !!v.ret };
       if (it) updateItem(it.id, data); else addItem(data);
       return null;
     }, it ? function () { removeItem(it.id); } : null);
@@ -468,12 +477,22 @@ tr.sub.last td { border-bottom: 1px solid var(--line); }
       if (e.type === 'color' && e.chg && e.chg.length) {
         what = e.chg.map(function (x) { return '<span class="chg">' + dot(x.c) + COLORS[x.c] + ' ' + (x.d > 0 ? '+' : '−') + Math.abs(x.d) + (typeof x.n === 'number' ? ' (стало ' + x.n + ')' : '') + '</span>'; }).join('') + (e.oth ? esc(e.oth) : '');
       } else what = esc(e.what);
-      html += '<div class="hrow"><div class="hm">' + (e.model ? esc(e.model) : '<span class="nomodel">модель не указана</span>') + '</div><div class="hw">' + what + '</div><div class="hby">' + tm + ' · ' + esc(e.by || '') + '</div></div>';
+      var badge = e.kind === 'ret' ? '<span class="tag ret">Возврат</span>' : (e.kind === 'add' ? '<span class="tag add">Добавление</span>' : '');
+      html += '<div class="hrow"><div class="hm">' + (e.model ? esc(e.model) : '<span class="nomodel">модель не указана</span>') + '</div><div class="hw">' + badge + what + '</div><div class="hby">' + tm + ' · ' + esc(e.by || '') + '</div></div>';
     });
     var ov = $('overlay');
     ov.innerHTML = '<div class="modal hist" role="dialog" aria-modal="true"><h2>История за последний месяц</h2>' + (html || '<div class="hempty">За последний месяц изменений нет.</div>') + '<div class="row"><button class="btn" type="button" id="hc">Закрыть</button></div></div>';
     ov.hidden = false;
     $('hc').onclick = closeModal;
+  }
+  function openPlusModal(it, c) {
+    var ov = $('overlay'), mdl = (it.parts[c].model || it.parts.k.model || '');
+    ov.innerHTML = '<div class="modal" style="max-width:380px" role="dialog" aria-modal="true"><h2>+1 ' + COLORS[c].toLowerCase() + '</h2><div class="meta">' + esc(mdl) + '</div>' +
+      '<div class="row" style="margin-top:0"><button class="btn primary" type="button" id="pa">Добавление</button><button class="btn" type="button" id="pr">Возврат</button><button class="btn spacer" type="button" id="pc">Отмена</button></div></div>';
+    ov.hidden = false; $('pa').focus();
+    $('pa').onclick = function () { closeModal(); changeQty(it.id, c, 1, false); };
+    $('pr').onclick = function () { closeModal(); changeQty(it.id, c, 1, true); };
+    $('pc').onclick = closeModal;
   }
   function openOperatorModal() {
     openModal('Ваше имя', '<div class="form"><div class="field full"><span>Оно записывается рядом с каждой правкой</span><input name="name" value="' + esc(operator()) + '" maxlength="30" placeholder="Например, Рашад"></div></div>', 'Сохранить', function (v) {
@@ -500,7 +519,8 @@ tr.sub.last td { border-bottom: 1px solid var(--line); }
     if (a === 'prn') { prnOpen[id] = !prnOpen[id]; render(); return; }
     if (needName()) return;
     if (a === 'edit') openItemModal(it);
-    else changeQty(it.id, c, a === 'plus' ? 1 : -1);
+    else if (a === 'plus') openPlusModal(it, c);
+    else changeQty(it.id, c, -1);
   });
 
   /* 6. Синхронизация с сервером (общие данные для всех пользователей).
