@@ -329,7 +329,17 @@ tr.sub.last td { border-bottom: 1px solid var(--line); }
     commit(function (st) {
       var it = find(st, id); if (!it || !it.parts[color]) return;
       var p = it.parts[color], n = p.qty + delta; if (n < 0) return;
-      log(st, it, by, at, COLORS[color].toLowerCase() + ' ' + p.qty + ' → ' + n, [{ c: color, d: delta, n: n }], '', delta > 0 ? (ret ? 'ret' : 'add') : null);
+      var kind = delta > 0 ? (ret ? 'ret' : 'add') : null;
+      // Последняя запись по этой модели: если это то же действие тем же человеком менее минуты назад — суммируем
+      var last = null;
+      for (var i = 0; i < st.log.length && i < 200; i++) { if (st.log[i].item === it.id) { last = st.log[i]; break; } }
+      if (last && last.by === by && last.chg && last.chg.length === 1 && last.chg[0].c === color && !last.oth &&
+          (last.kind || null) === kind && (last.chg[0].d > 0) === (delta > 0) && at - last.t < 60000 && at >= last.t) {
+        last.chg[0].d += delta; last.chg[0].n = n; last.t = at;
+        last.what = COLORS[color].toLowerCase() + ' ' + (n - last.chg[0].d) + ' → ' + n;
+      } else {
+        log(st, it, by, at, COLORS[color].toLowerCase() + ' ' + p.qty + ' → ' + n, [{ c: color, d: delta, n: n }], '', kind);
+      }
       p.qty = n; it.by = by; it.at = at; it.chg = [{ c: color, d: delta }];
     });
   }
@@ -537,12 +547,16 @@ tr.sub.last td { border-bottom: 1px solid var(--line); }
   }
   function openPlusModal(it, c) {
     var ov = $('overlay'), mdl = (it.parts[c].model || it.parts.k.model || '');
-    ov.innerHTML = '<div class="modal" style="max-width:380px" role="dialog" aria-modal="true"><h2>+1 ' + COLORS[c].toLowerCase() + '</h2><div class="meta">' + esc(mdl) + '</div>' +
-      '<div class="row" style="margin-top:0"><button class="btn primary" type="button" id="pa">Добавление</button><button class="btn" type="button" id="pr">Возврат</button><button class="btn spacer" type="button" id="pc">Отмена</button></div></div>';
-    ov.hidden = false; $('pa').focus();
-    $('pa').onclick = function () { closeModal(); changeQty(it.id, c, 1, false); };
-    $('pr').onclick = function () { closeModal(); changeQty(it.id, c, 1, true); };
+    ov.innerHTML = '<div class="modal" style="max-width:380px" role="dialog" aria-modal="true"><h2>Добавить: ' + COLORS[c].toLowerCase() + '</h2><div class="meta">' + esc(mdl) + '</div>' +
+      '<label class="field" style="margin-top:12px"><span>Сколько штук</span><input id="pq" type="number" inputmode="numeric" min="1" max="9999" step="1" value="1"></label>' +
+      '<div class="row" style="margin-top:12px"><button class="btn primary" type="button" id="pa">Добавление</button><button class="btn" type="button" id="pr">Возврат</button><button class="btn spacer" type="button" id="pc">Отмена</button></div></div>';
+    ov.hidden = false;
+    var q = $('pq'); q.focus(); q.select();
+    function qty() { var n = parseInt(q.value, 10); return n >= 1 ? Math.min(n, 9999) : 1; }
+    $('pa').onclick = function () { var n = qty(); closeModal(); changeQty(it.id, c, n, false); };
+    $('pr').onclick = function () { var n = qty(); closeModal(); changeQty(it.id, c, n, true); };
     $('pc').onclick = closeModal;
+    q.onkeydown = function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); $('pa').click(); } };
   }
   function openOperatorModal() {
     openModal('Ваше имя', '<div class="form"><div class="field full"><span>Оно записывается рядом с каждой правкой</span><input name="name" value="' + esc(operator()) + '" maxlength="30" placeholder="Например, Рашад"></div></div>', 'Сохранить', function (v) {
